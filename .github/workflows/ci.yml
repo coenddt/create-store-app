@@ -19,7 +19,6 @@ jobs:
           --health-retries 20
     env:
       MONGO_URI: mongodb://127.0.0.1:27017
-      STORE_E2E: '1'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -32,3 +31,5 @@ jobs:
       - run: npm test
       # 真实闭环：生成 → 装依赖（含 PyPI）→ 起服务 → 跑完整 CRUD
       - run: npm run test:e2e
+        env:
+          STORE_E2E: '1'
