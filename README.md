@@ -73,18 +73,20 @@ else fs.writeFileSync(dst, text.split(PLACEHOLDER).join(appName));
 |---|---|---|
 | 运行时 | Node.js `>=18` | Python `>=3.10` |
 | 依赖清单 | `package.json` | `pyproject.toml` |
-| 宿主 | `nodejs-store ^4.0.0` | `storepy >=4.0.0` |
+| 宿主 | `nodejs-store ^5.1.3` | `storepy >=5.3.2,<6.0.0` |
 | Mongo 驱动 | `mongodb ^6.21.0`（`MongoClient`） | `pymongo >=4.9`（`AsyncMongoClient`） |
-| 入口 | `impl/bootstrap.js` 调 `createApp({ datasource, config, fns, skins, reload })` | `impl/bootstrap.py` 先 `create_app(...)`，再 `store_gateway.build(...).run(...)` |
+| 入口 | `impl/bootstrap.js` 调 `createApp({ datasource, schemas, fns, skins, reload })` | `impl/bootstrap.py` 先 `await create_app(...)`，再 `await store_gateway.build(...)` + `uvicorn.Server(...).serve()` |
 | 发布脚本 | `scripts/publish-defs.js` | `scripts/publish-defs.py`（只用标准库 `urllib`） |
 
 两个模板的 `schema/<app>/Order.json` 内容完全一致，计算列都只写 `fnRef`，实现分别落在 `impl/fns.js` 与 `impl/fns.py`。差异只在冒烟用例的形态：Node 是 HTTP 的 `{ method, path, expect }`，Python 是 GQL 的 `{ gql, expect }`。
+
+生成物是**单库**骨架：运行期按 `schema/<app>/*.json` 逐条注册（`schemas`），不走 `config` 目录装载。原因是宿主契约要求「db 实例形态的命令不得携带 `database`」，而目录语义会给业务 schema 注入 `database`，两者互斥；单库应用统一用 db 实例（Node `client.db(name)` / Python `client[name]`），控制面内建表与业务表同库。需要多库 / 跨库时改传 `MongoClient` + `config`，并由 `schema.database` 声明库名。`store.config.json` 仍保留给 `scripts/publish-defs.*` 使用。
 
 ### 3. 协议皮是注入，不是另生成一套模板
 
 协议皮不是不同的模板目录，而是对同一份模板做**标记区间替换**。Node 注入 `impl/bootstrap.js` 的 `// __SKINS_START__` 与 `// __SKINS_END__` 之间的装配块，并改写 `package.json` 里的 `"__SKIN_DEPS__"` 成员；Python 注入 `# __SKINS_IMPORT_START__` / `# __SKINS_END__` 与 `# __SKINS_START__` / `# __SKINS_END__`，并把 extras 写进 `pyproject.toml`。
 
-| 皮 | Node 依赖（`^0.1.0`）与装配 | Python extras 与装配 |
+| 皮 | Node 依赖（版本表见 `bin/create.js`）与装配 | Python extras 与装配 |
 |---|---|---|
 | `rest`（默认） | `store-api-node`，`{ enabled: true, prefix: '/api' }` | `store-gateway-py[rest]`，`rest={"enabled": True, ...}` |
 | `graphql` | `store-graphql-node`，`{ enabled: true, path: '/graphql' }` | `store-gateway-py[graphql]` |

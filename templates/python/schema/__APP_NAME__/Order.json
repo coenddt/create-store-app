@@ -5,7 +5,7 @@
   "fields": {
     "_id": { "type": "string" },
     "title": { "type": "string" },
-    "amount": { "type": "number" },
+    "amount": { "type": "float" },
     "status": { "type": "string" }
   },
   "computes": {

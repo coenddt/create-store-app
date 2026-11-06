@@ -8,8 +8,8 @@
     "defs:publish": "node scripts/publish-defs.js"
   },
   "dependencies": {
-    "nodejs-store": "^4.0.0",
-    "store-gateway-node": "^0.1.0",
+    "nodejs-store": "^5.1.3",
+    "store-gateway-node": "^0.2.1",
     "mongodb": "^6.21.0",
     "__SKIN_DEPS__": "0.1.0"
   },

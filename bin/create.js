@@ -19,6 +19,10 @@ const readline = require('node:readline/promises');
 const LANGS = ['node', 'python'];
 const SKINS = ['rest', 'graphql', 'grpc'];                 // 网关三皮；MCP 本轮不做
 const NODE_SKIN_PKG = { rest: 'store-api-node', graphql: 'store-graphql-node', grpc: 'store-grpc-node' };
+// 皮肤版本表：与各仓 package.json / PyPI 实际已发布版本对齐（发布新皮肤时同步此表）。
+// node 侧用 caret（同 major 内升级），python 侧 gateway 用 >= 同 major 区间，两侧策略一致。
+const NODE_SKIN_VERSION = { rest: '0.6.3', graphql: '0.6.2', grpc: '0.2.5' };
+const PY_GATEWAY_VERSION = '0.2.2';
 const DEFAULTS = { lang: 'node', skins: ['rest'] };
 const PLACEHOLDER = '__APP_NAME__';
 const TEMPLATES = path.join(__dirname, '..', 'templates');
@@ -111,9 +115,9 @@ function nodeSkinsBlock(skins) {
   return L.join('\n');
 }
 
-/** python import 段：有皮即引入 build（无皮为空） */
+/** python import 段：有皮即引入 build + uvicorn（无皮为空） */
 function pySkinsImportBlock(skins) {
-  return skins.length ? 'from store_gateway import build' : '';
+  return skins.length ? 'import uvicorn\nfrom store_gateway import build' : '';
 }
 
 /** 按所选协议皮生成 python 网关装配块（注入 # __SKINS_START__/# __SKINS_END__ 之间） */
@@ -124,7 +128,13 @@ function pySkinsBlock(skins) {
   if (skins.includes('grpc')) args.push('grpc={"enabled": True, "port": int(os.environ.get("GRPC_PORT", "50051"))}');
   const call = args.length === 1 ? `build(store, ${args[0]})`
     : `build(store,\n           ${args.join(',\n           ')})`;
-  return `    gw = ${call}\n    gw.run("127.0.0.1", int(os.environ.get("PORT", "3000")))`;
+  // build 是协程；run() 是阻塞 uvicorn.run，不能在事件循环内调用。
+  // 模板依赖已发布的 store-gateway-py（尚无 async serve），故直接用其稳定 ASGI 入口 gw.app
+  // 交给 uvicorn.Server 在协程内承载。
+  return `    gw = await ${call}\n`
+    + '    _server = uvicorn.Server(uvicorn.Config(gw.app,\n'
+    + '        host="127.0.0.1", port=int(os.environ.get("PORT", "3000")), log_level="warning"))\n'
+    + '    await _server.serve()';
 }
 
 /** node 依赖注入点：模板内为一个合法 JSON 成员（含前导逗号），无皮时整体移除以保持 JSON 合法。
@@ -133,19 +143,21 @@ const NODE_SKIN_DEPS_RE = /,\s*"__SKIN_DEPS__"\s*:\s*"[^"]*"/;
 
 /** node 依赖注入：直接加皮包（替换文本以逗号开头，无皮为空以保持 JSON 合法） */
 function nodeDepsReplacement(skins) {
-  return skins.map((s) => `,\n    "${NODE_SKIN_PKG[s]}": "^0.1.0"`).join('');
+  return skins.map((s) => `,\n    "${NODE_SKIN_PKG[s]}": "^${NODE_SKIN_VERSION[s]}"`).join('');
 }
 
 /** python 依赖注入：用 gateway extras 承载三皮（避免 extras 与直连依赖双轨） */
 function pyDepsReplacement(skins) {
-  return skins.length ? `, "store-gateway-py[${skins.join(',')}]"` : '';
+  return skins.length ? `, "store-gateway-py[${skins.join(',')}]>=${PY_GATEWAY_VERSION}"` : '';
 }
 
 /** 标记区间替换（保留标记本身）；标记缺失即抛 ERR_TEMPLATE，不静默 */
 function replaceBlock(text, startMark, endMark, body) {
   const s = text.indexOf(startMark), e = text.indexOf(endMark);
   if (s < 0 || e < 0) throw new Error(`ERR_TEMPLATE 标记缺失：${startMark}`);
-  return text.slice(0, s + startMark.length) + (body ? '\n' + body : '') + '\n' + text.slice(e);
+  // 保留 END 标记所在行的缩进（否则把 `    # __SKINS_END__` 削成顶格）
+  const lineStart = text.lastIndexOf('\n', e) + 1;
+  return text.slice(0, s + startMark.length) + (body ? '\n' + body : '') + '\n' + text.slice(lineStart);
 }
 
 /** 字面量替换（依赖注入点）；标记缺失即抛 ERR_TEMPLATE，不静默 */

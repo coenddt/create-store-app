@@ -1,20 +1,26 @@
 const path = require('node:path');
 const fns = require('./fns');
-const { createApp } = require('nodejs-store');
+const { createApp, load } = require('nodejs-store');
 const { MongoClient } = require('mongodb');
 
 const { META_TENANT, META_ENV } = process.env;
 
-// 落点由「目录 + store.config.json」承载（L1=database、PG L2=schema、L3+ 打平）；
-// 加载经 createApp 的 config 走宿主 store.loadDefs（core 纯规划，禁在此写落点/主从谓词）
-const CONFIG = path.join(__dirname, '..', 'store.config.json');
+// 骨架是单库应用（`schema/<app>/` 只作物理组织），运行期按定义文件逐条注册。
+// 不用 config 目录装载：core 的目录语义会给业务 schema 注入 database，
+// 而 db 实例形态下命令不能携带 database（两者互斥，任一 CRUD 都会 500）。
+// 需要多库 / 跨库时改成 MongoClient 形态 + config，并由 schema.database 声明库名。
+const SCHEMA_ROOT = path.join(__dirname, '..', 'schema');
 
 (async () => {
+  const dbName = process.env.MONGO_DB || '__APP_NAME__';
   const client = new MongoClient(process.env.MONGO_URI || 'mongodb://127.0.0.1:27017');
   await client.connect();
+  const schemas = load.collectFiles([SCHEMA_ROOT]).map((f) => f.defn);
   await createApp({
-    datasource: client.db(process.env.MONGO_DB || '__APP_NAME__'),
-    config: CONFIG,
+    // db 实例形态：控制面内建表（__workflowRun / __feedback 等）落点缺省，
+    // 与业务表同库；业务表同样不带 database，命令直接落在该 db 上。
+    datasource: client.db(dbName),
+    schemas,
     fns,
     // __SKINS_START__
     skins: {

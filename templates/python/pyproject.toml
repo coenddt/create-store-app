@@ -3,8 +3,13 @@ name = "__APP_NAME__"
 version = "1.0.0"
 description = "Data-driven app scaffolded by create-store-app (py-store)"
 requires-python = ">=3.10"
-dependencies = ["storepy>=4.0.0", "pymongo>=4.9", "__SKIN_DEPS__"]
+dependencies = ["storepy>=5.3.2,<6.0.0", "pymongo>=4.9", "__SKIN_DEPS__"]
 
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
+
+# 生成工程是「目录布局」（impl/seed/cases/schema 多个顶层目录），不是待发布的包：
+# 显式声明空包集，避免 setuptools flat-layout 自动发现失败（P1-4）。
+[tool.setuptools]
+packages = []
