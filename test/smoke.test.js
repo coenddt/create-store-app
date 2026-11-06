@@ -43,6 +43,14 @@ test('node 模板：生成关键文件 + __APP_NAME__ 替换为 basename', () =>
     // store.config.json 内 __APP_NAME__ 亦被替换为 basename
     const cfg = JSON.parse(fs.readFileSync(path.join(target, 'store.config.json'), 'utf8'));
     assert.deepStrictEqual(cfg.sources.default.databases, ['demo']);
+    // 单库骨架：db 实例 + schemas 逐条注册（目录语义会给业务表注入 database，与 db 实例互斥）
+    const boot = fs.readFileSync(path.join(target, 'impl', 'bootstrap.js'), 'utf8');
+    assert.ok(boot.includes('datasource: client.db(dbName)'), 'datasource 必须为 db 实例');
+    assert.ok(boot.includes('schemas,'), '必须走 schemas 注册');
+    assert.ok(!boot.includes('config: CONFIG'), '不得再走 config 目录装载');
+    // 词表外类型 `number` 会在 GraphQL 侧静默退化为 JSON 标量 ⇒ 模板必须用 float
+    const order = JSON.parse(fs.readFileSync(path.join(target, 'schema', 'demo', 'Order.json'), 'utf8'));
+    assert.strictEqual(order.fields.amount.type, 'float', 'amount 须为 float（number 会退化为 JSON）');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -55,6 +63,11 @@ test('python 模板：生成关键文件', () => {
     for (const f of ['pyproject.toml', 'store.config.json', 'schema/demo/Order.json', 'impl/bootstrap.py', 'seed/seed.json', 'cases/smoke.json', 'README.md']) {
       assert.ok(fs.existsSync(path.join(target, f)), 'missing ' + f);
     }
+    // 目录布局（impl/seed/cases/schema 多个顶层目录）必须显式声明空包集，否则 setuptools flat-layout 拒绝 editable 安装
+    const pt = fs.readFileSync(path.join(target, 'pyproject.toml'), 'utf8');
+    assert.ok(/\[tool\.setuptools\]\s*\npackages = \[\]/.test(pt), 'pyproject 缺 [tool.setuptools] packages = []');
+    const order = JSON.parse(fs.readFileSync(path.join(target, 'schema', 'demo', 'Order.json'), 'utf8'));
+    assert.strictEqual(order.fields.amount.type, 'float', 'amount 须为 float（number 会退化为 JSON）');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -181,10 +194,34 @@ test('--lang python --skins rest,graphql：gateway extras + import + build 调�
   try {
     assert.strictEqual(r.status, 0, r.stderr);
     const pt = fs.readFileSync(path.join(target, 'pyproject.toml'), 'utf8');
-    assert.ok(pt.includes('"store-gateway-py[rest,graphql]"'), 'gateway extras 缺失');
+    assert.ok(pt.includes('"store-gateway-py[rest,graphql]>=0.2.2"'), 'gateway extras 缺失');
     const boot = fs.readFileSync(path.join(target, 'impl', 'bootstrap.py'), 'utf8');
     assert.ok(boot.includes('from store_gateway import build'), 'import 缺失');
-    assert.ok(boot.includes('gw = build(store,'), 'build 调用缺失');
+    // build 是协程：必须 await；run() 是阻塞 uvicorn.run，不能在事件循环内调用
+    assert.ok(boot.includes('gw = await build(store,'), 'build 调用缺失 await');
+    assert.ok(!boot.includes('gw.run('), '不得在协程内调用阻塞 gw.run');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('版本策略统一：模板依赖钉到已发布的 5.x 宿主 / 0.6.x 皮肤（禁止跨 major 漂移）', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'create-store-app-'));
+  try {
+    const nodeTarget = path.join(dir, 'node-demo');
+    const pyTarget = path.join(dir, 'py-demo');
+    assert.strictEqual(spawnSync(process.execPath, [CLI, nodeTarget, '--lang', 'node', '--skins', 'rest,graphql,grpc', '--yes'], { encoding: 'utf8' }).status, 0);
+    assert.strictEqual(spawnSync(process.execPath, [CLI, pyTarget, '--lang', 'python', '--skins', 'rest,graphql', '--yes'], { encoding: 'utf8' }).status, 0);
+
+    const pkg = JSON.parse(fs.readFileSync(path.join(nodeTarget, 'package.json'), 'utf8'));
+    assert.strictEqual(pkg.dependencies['nodejs-store'], '^5.1.3', 'nodejs-store 须钉已发布的 5.x');
+    assert.strictEqual(pkg.dependencies['store-api-node'], '^0.6.3');
+    assert.strictEqual(pkg.dependencies['store-graphql-node'], '^0.6.2');
+    assert.strictEqual(pkg.dependencies['store-grpc-node'], '^0.2.5');
+
+    const pt = fs.readFileSync(path.join(pyTarget, 'pyproject.toml'), 'utf8');
+    assert.ok(pt.includes('"storepy>=5.3.2,<6.0.0"'), 'storepy 须有 6.0.0 上限，避免跨 major');
+    assert.ok(pt.includes('"store-gateway-py[rest,graphql]>=0.2.2"'), 'gateway-py 须钉已发布版本');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
