@@ -218,6 +218,12 @@ test('版本策略统一：模板依赖钉到已发布的 5.x 宿主 / 0.6.x 皮
     assert.strictEqual(pkg.dependencies['store-api-node'], '^0.6.3');
     assert.strictEqual(pkg.dependencies['store-graphql-node'], '^0.6.2');
     assert.strictEqual(pkg.dependencies['store-grpc-node'], '^0.2.5');
+    // 网关 0.2.2 把皮钉在旧版本（api ^0.4.1 / graphql ^0.3.1）：必须用 overrides 对齐，
+    // 否则 npm 在 gateway 下装一份旧皮并被实际加载（真跑的不是顶层钉的版本）。
+    const ov = pkg.overrides['store-gateway-node'];
+    assert.strictEqual(ov['store-api-node'], '^0.6.3');
+    assert.strictEqual(ov['store-graphql-node'], '^0.6.2');
+    assert.strictEqual(ov['store-grpc-node'], '^0.2.5');
 
     const pt = fs.readFileSync(path.join(pyTarget, 'pyproject.toml'), 'utf8');
     assert.ok(pt.includes('"storepy>=5.3.2,<6.0.0"'), 'storepy 须有 6.0.0 上限，避免跨 major');

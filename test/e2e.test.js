@@ -20,12 +20,15 @@ const ENABLED = process.env.STORE_E2E === '1';
 const CREATE = path.join(__dirname, '..', 'bin', 'create.js');
 const MONGO_URI = process.env.MONGO_URI || 'mongodb://127.0.0.1:27017';
 
-function req(base, method, p, body) {
+function req(base, method, p, body, headers = {}, raw) {
   return new Promise((resolve, reject) => {
-    const data = body === undefined ? null : JSON.stringify(body);
+    const data = raw !== undefined ? raw : (body === undefined ? null : JSON.stringify(body));
     const r = http.request(base + p, {
       method,
-      headers: data ? { 'content-type': 'application/json', 'content-length': Buffer.byteLength(data) } : {},
+      headers: {
+        ...(data ? { 'content-type': 'application/json', 'content-length': Buffer.byteLength(data) } : {}),
+        ...headers,
+      },
     }, (res) => {
       let buf = '';
       res.on('data', (c) => { buf += c; });
@@ -93,16 +96,96 @@ function tmpDir(tag) {
   return fs.mkdtempSync(path.join(os.tmpdir(), `csa-e2e-${tag}-`));
 }
 
+/** 起服务前清库：避免上一轮残留导致越权用例被 duplicate key 掩盖 */
+function dropDbNode(dir, dbName) {
+  execFileSync(process.execPath, ['-e', [
+    'const {MongoClient}=require("mongodb");',
+    '(async()=>{const c=new MongoClient(process.env.MONGO_URI);await c.connect();',
+    'await c.db(process.env.MONGO_DB).dropDatabase();await c.close()})()',
+    '.catch(e=>{console.error(e);process.exit(1)});',
+  ].join('')], { cwd: dir, env: { ...process.env, MONGO_URI, MONGO_DB: dbName }, stdio: 'inherit' });
+}
+
+function dropDbPy(pyExe, dir, dbName) {
+  execFileSync(pyExe, ['-c',
+    'import os,pymongo;c=pymongo.MongoClient(os.environ["MONGO_URI"]);c.drop_database(os.environ["MONGO_DB"]);c.close()',
+  ], { cwd: dir, env: { ...process.env, MONGO_URI, MONGO_DB: dbName }, stdio: 'inherit' });
+}
+
+/**
+ * 在生成工程上追加「受限表 + 可选身份上下文」，用于验证越权语义。
+ * 取值语义（core HEAD）：read/write 空名单 = 显式拒绝；无 ctx = 不设防。
+ */
+function applyAuthDemo(dir, lang) {
+  const schemaDir = path.join(dir, 'schema', fs.readdirSync(path.join(dir, 'schema'))[0]);
+  fs.writeFileSync(path.join(schemaDir, 'Secret.json'), JSON.stringify({
+    name: 'Secret', collection: 'secrets', idPrefix: 's',
+    read: [], write: [],
+    fields: { _id: { type: 'string' }, v: { type: 'string' } },
+    relations: {}, indexes: [],
+  }, null, 2));
+  if (lang === 'node') {
+    const file = path.join(dir, 'impl', 'bootstrap.js');
+    const src = fs.readFileSync(file, 'utf8');
+    const next = src.replace(
+      "rest: { enabled: true, prefix: '/api' },",
+      "rest: { enabled: true, prefix: '/api',\n"
+      + "        contextProvider: (r) => (r.headers['x-user-id'] ? { userId: String(r.headers['x-user-id']), roles: [String(r.headers['x-role'] || 'member')] } : null) },",
+    );
+    assert.notEqual(next, src, 'node 模板 rest 配置未命中，无法注入 contextProvider');
+    fs.writeFileSync(file, next);
+  } else {
+    const file = path.join(dir, 'impl', 'bootstrap.py');
+    const src = fs.readFileSync(file, 'utf8');
+    const next = src.replace(
+      'rest={"enabled": True, "prefix": "/api"}',
+      'rest={"enabled": True, "prefix": "/api",\n'
+      + '                      "context_provider": lambda r: ({"userId": r.headers.get("x-user-id"), '
+      + '"roles": [r.headers.get("x-role") or "member"]} if r.headers.get("x-user-id") else None)}',
+    );
+    assert.notEqual(next, src, 'python 模板 rest 配置未命中，无法注入 context_provider');
+    fs.writeFileSync(file, next);
+  }
+}
+
+/**
+ * 错误档 + 越权契约检查：收集全部差异后一次性断言，避免首个失败掩盖其余项。
+ * 期望值来源：store-api/spec/03-errors.md（400/404/500）与 core 权限语义（403）。
+ */
+async function contract(base) {
+  const diffs = [];
+  const trail = [];
+  const check = (label, r, expect) => {
+    trail.push(`${label} => ${r.status}（期望 ${expect}）body=${String(r.body).slice(0, 200)}`);
+    if (r.status !== expect) diffs.push(trail[trail.length - 1]);
+  };
+  const auth = { 'x-user-id': 'u1', 'x-role': 'member' };
+
+  check('POST 非法 JSON', await req(base, 'POST', '/api/Order', undefined, {}, '{"title":'), 400);
+  check('GET 不存在', await req(base, 'GET', '/api/Order/not-exist'), 404);
+  check('DELETE 不存在', await req(base, 'DELETE', '/api/Order/not-exist'), 404);
+  // 越权：受限表在普通角色上下文下读写均拒；Order 未配置权限，普通角色可读
+  check('GET Secret 普通角色', await req(base, 'GET', '/api/Secret', undefined, auth), 403);
+  check('POST Secret 普通角色', await req(base, 'POST', '/api/Secret', { _id: 's1', v: 'x' }, auth), 403);
+  check('GET Order 普通角色', await req(base, 'GET', '/api/Order', undefined, auth), 200);
+
+  console.log('契约实测：\n' + trail.join('\n'));
+  assert.deepEqual(diffs, [], `契约差异：\n${diffs.join('\n')}`);
+}
+
 test('node 模板：生成 → npm install → 起服务 → CRUD', { skip: !ENABLED, timeout: 600000 }, async () => {
   const dir = tmpDir('node');
   const base = 'http://127.0.0.1:3311';
   execFileSync(process.execPath, [CREATE, dir, '--lang', 'node', '--skins', 'rest', '--yes', '--force'], { stdio: 'inherit' });
   execFileSync('npm', ['install', '--no-audit', '--no-fund'], { cwd: dir, stdio: 'inherit', shell: process.platform === 'win32' });
+  applyAuthDemo(dir, 'node');
+  dropDbNode(dir, 'csa_e2e_node');
   const steps = await withProcess(process.execPath, ['impl/bootstrap.js'], {
     cwd: dir,
     env: { ...process.env, PORT: '3311', MONGO_URI, MONGO_DB: 'csa_e2e_node' },
   }, base, async () => {
     const s = await crud(base);
+    await contract(base);
     const pkg = JSON.parse(fs.readFileSync(path.join(dir, 'node_modules', 'nodejs-store', 'package.json'), 'utf8'));
     assert.match(pkg.version, /^5\./, `宿主须为 5.x，实际 ${pkg.version}`);
     return s;
@@ -122,9 +205,15 @@ test('python 模板：生成 → 干净 venv pip install -e . → 起服务 → 
   // 干净外部 venv：工程目录内无 .venv，验证 flat-layout 的 pyproject 可安装（P1-4）
   execFileSync(py, ['-m', 'venv', venv], { stdio: 'inherit' });
   execFileSync(pyExe, ['-m', 'pip', 'install', '-q', '-e', dir], { stdio: 'inherit' });
+  applyAuthDemo(dir, 'python');
+  dropDbPy(pyExe, dir, 'csa_e2e_py');
   const steps = await withProcess(pyExe, ['impl/bootstrap.py'], {
     cwd: dir,
     env: { ...process.env, PORT: '3312', MONGO_URI, MONGO_DB: 'csa_e2e_py' },
-  }, base, () => crud(base));
+  }, base, async () => {
+    const s = await crud(base);
+    await contract(base);
+    return s;
+  });
   console.log(steps.join('\n'));
 });
