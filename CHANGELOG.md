@@ -22,11 +22,19 @@
 
 - `test/e2e.test.js`：`STORE_E2E=1` 时真实生成项目 → `npm install` / 干净 venv `pip install -e .` → 起服务 → 跑完整 CRUD；
   两模板各一条用例，实跑输出即证据（不再只断言文件存在）。
+- e2e 追加**契约矩阵**（同一轮真实服务上执行，差异一次性汇总）：POST 非法 JSON → 400、GET/DELETE 不存在 → 404、
+  受限表（`read: []` / `write: []`）普通角色读/写 → 403、未限制表普通角色 → 200；起服务前先 drop 库，
+  避免上一轮残留把越权用例掩盖成 duplicate key。
 - `.github/workflows/ci.yml`：push / PR 触发，带 `mongo:7` service，跑 `npm test` 与 `npm run test:e2e`。
 - `smoke.test.js` 新增断言：模板 `amount` 必须为 `float`、pyproject 必须有 `packages = []`、模板依赖版本必须符合钉定值。
 
 ### Fixed
 
+- **网关传递依赖对齐（overrides）**：已发布的 `store-gateway-node@0.2.2` 把三个皮钉在旧版本
+  （`store-api-node ^0.4.x` / `store-graphql-node ^0.3.x`），npm 无法与模板顶层钉的新版去重，
+  会在 gateway 下再装一份旧皮并被实际加载 —— 实测「顶层装 `store-api-node@0.6.3`，运行期加载 `0.4.1`」。
+  模板 `package.json` 增加 `overrides.store-gateway-node.<皮>`，与顶层依赖同版本区间；实测改为
+  `store-api-node@0.6.3 deduped`，运行期不再加载旧皮。
 - `bin/create.js` 的 `replaceBlock` 保留 `__*_END__` 标记行的缩进（此前会被压到行首）。
 
 ## 0.2.1 (2026-10-08)

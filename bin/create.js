@@ -140,10 +140,20 @@ function pySkinsBlock(skins) {
 /** node 依赖注入点：模板内为一个合法 JSON 成员（含前导逗号），无皮时整体移除以保持 JSON 合法。
  *  用正则匹配以避免 CRLF / 缩进差异导致标记失配。 */
 const NODE_SKIN_DEPS_RE = /,\s*"__SKIN_DEPS__"\s*:\s*"[^"]*"/;
+/** 网关传递依赖注入点：store-gateway-node 已发布版本把三个皮钉在旧版本
+ *  （0.2.2 → store-api-node ^0.4.1 / store-graphql-node ^0.3.1），npm 无法与顶层
+ *  已钉的新版去重，会在 gateway 下装一份旧皮并被实际加载。overrides 把网关内
+ *  的皮强制对齐到本工程钉的版本，避免「装的是 0.6.3、跑的是 0.4.1」的假绿。 */
+const NODE_SKIN_OVERRIDES_RE = /"__SKIN_OVERRIDES__"\s*:\s*"[^"]*"/;
 
 /** node 依赖注入：直接加皮包（替换文本以逗号开头，无皮为空以保持 JSON 合法） */
 function nodeDepsReplacement(skins) {
   return skins.map((s) => `,\n    "${NODE_SKIN_PKG[s]}": "^${NODE_SKIN_VERSION[s]}"`).join('');
+}
+
+/** 网关传递依赖注入：与顶层依赖同版本区间（至少 1 个皮，CLI 已保证非空） */
+function nodeOverridesReplacement(skins) {
+  return skins.map((s) => `"${NODE_SKIN_PKG[s]}": "^${NODE_SKIN_VERSION[s]}"`).join(',\n      ');
 }
 
 /** python 依赖注入：用 gateway extras 承载三皮（避免 extras 与直连依赖双轨） */
@@ -178,7 +188,10 @@ function applySkins(target, lang, skins) {
     replaceFile(path.join(target, 'package.json'), (t) => {
       // 标记缺失即抛 ERR_TEMPLATE，不静默
       if (!NODE_SKIN_DEPS_RE.test(t)) throw new Error('ERR_TEMPLATE 标记缺失：__SKIN_DEPS__');
-      return t.replace(NODE_SKIN_DEPS_RE, nodeDepsReplacement(skins));
+      if (!NODE_SKIN_OVERRIDES_RE.test(t)) throw new Error('ERR_TEMPLATE 标记缺失：__SKIN_OVERRIDES__');
+      return t
+        .replace(NODE_SKIN_DEPS_RE, nodeDepsReplacement(skins))
+        .replace(NODE_SKIN_OVERRIDES_RE, nodeOverridesReplacement(skins));
     });
   } else {
     replaceFile(path.join(target, 'impl', 'bootstrap.py'), (t) => {

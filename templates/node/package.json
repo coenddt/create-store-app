@@ -13,5 +13,10 @@
     "mongodb": "^6.21.0",
     "__SKIN_DEPS__": "0.1.0"
   },
+  "overrides": {
+    "store-gateway-node": {
+      "__SKIN_OVERRIDES__": "0.1.0"
+    }
+  },
   "engines": { "node": ">=18" }
 }
