@@ -1,22 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.2.5 (2026-11-08)
 
-### Breaking（生成工程运行形态：单库 db 实例 + schemas 逐条注册）
+目标版本 **0.2.5**（全部非破坏）。
 
-- **P0-1 修复**：模板 `bootstrap` 不再用 `config` 目录装载（该形态下 `sources.*.databases` 会给每条命令注入 `database`，
-  与 `datasource: client.db(name)` 互斥 → 任何 CRUD 都 500）。改为 `datasource: client.db(dbName)` + `schemas`
-  逐条注册（node：`load.collectFiles([SCHEMA_ROOT]).map(f => f.defn)`；py：`load_schemas()` 读取 `schema/*/*.json`）。
-  `store.config.json` 保留为定义发布/多库改造的参考，不再参与运行期装载。
-- **P0-2 修复**：python 模板 `build()` 补 `await`；承载改为 `await uvicorn.Server(uvicorn.Config(gw.app, ...)).serve()`
-  （`gw.run()` 在事件循环内调 `uvicorn.run` 会抛 `RuntimeError`）。
-- **P1-4 修复**：python 模板 `pyproject.toml` 增加 `[tool.setuptools] packages = []`，
-  使多顶层目录（`impl/` `schema/` `seed/` `cases/`）在干净 venv 里 `pip install -e .` 不再触发 flat-layout 报错。
-- **P2-7 修复**：模板 `Order.json` 的 `amount` 由 `type: "number"` 改为 `"float"`
-  （`number` 不在皮肤词表内，GraphQL 侧静默退化为 `JSON` 标量）。
-- **P1-5 版本策略统一**：模板依赖钉到实际已发布版本 —— `nodejs-store ^5.1.3`、`store-api-node ^0.6.3`、
-  `store-graphql-node ^0.6.2`、`store-grpc-node ^0.2.5`、`store-gateway-node ^0.2.1`；
-  python 侧 `storepy>=5.3.2,<6.0.0`（补上限，禁止跨 major 装到未来版本）、`store-gateway-py>=0.2.2`。
+### Breaking
+
+- 无 —— 模板变更只影响新生成工程，已生成工程不受影响：不改代码、不改配置仍可运行。
 
 ### Added
 
@@ -28,13 +18,31 @@
 - `.github/workflows/ci.yml`：push / PR 触发，带 `mongo:7` service，跑 `npm test` 与 `npm run test:e2e`。
 - `smoke.test.js` 新增断言：模板 `amount` 必须为 `float`、pyproject 必须有 `packages = []`、模板依赖版本必须符合钉定值。
 
+### Changed（生成工程运行形态：单库 db 实例 + schemas 逐条注册，仅影响新生成工程）
+
+- **P0-1 修复**：模板 `bootstrap` 不再用 `config` 目录装载（该形态下 `sources.*.databases` 会给每条命令注入 `database`，
+  与 `datasource: client.db(name)` 互斥 → 任何 CRUD 都 500）。改为 `datasource: client.db(dbName)` + `schemas`
+  逐条注册（node：`load.collectFiles([SCHEMA_ROOT]).map(f => f.defn)`；py：`load_schemas()` 读取 `schema/*/*.json`）。
+  `store.config.json` 保留为定义发布/多库改造的参考，不再参与运行期装载。
+- **P0-2 修复**：python 模板 `build()` 补 `await`；承载改为 `await uvicorn.Server(uvicorn.Config(gw.app, ...)).serve()`
+  （`gw.run()` 在事件循环内调 `uvicorn.run` 会抛 `RuntimeError`）。
+- **P1-4 修复**：python 模板 `pyproject.toml` 增加 `[tool.setuptools] packages = []`，
+  使多顶层目录（`impl/` `schema/` `seed/` `cases/`）在干净 venv 里 `pip install -e .` 不再触发 flat-layout 报错。
+- **P2-7 修复**：模板 `Order.json` 的 `amount` 由 `type: "number"` 改为 `"float"`
+  （`number` 不在皮肤词表内，GraphQL 侧静默退化为 `JSON` 标量）。
+- **P1-5 版本策略统一**：模板依赖钉到 1.0.0 线 —— `nodejs-store ^6.0.0`（宿主 6.0.0 随本批次发布）、`store-api-node ^1.0.0`、
+  `store-graphql-node ^1.0.0`、`store-grpc-node ^1.0.0`、`store-gateway-node ^0.3.0`（三皮必须同批，
+  网关 0.3.0 的依赖下限即 `>=1.0.0 <2.0.0`，混用旧皮装不上）；
+  python 侧 `storepy>=6.0.0,<7.0.0`（补上限，禁止跨 major 装到未来版本）、`store-gateway-py>=0.3.0`。
+
 ### Fixed
 
 - **网关传递依赖对齐（overrides）**：已发布的 `store-gateway-node@0.2.2` 把三个皮钉在旧版本
   （`store-api-node ^0.4.x` / `store-graphql-node ^0.3.x`），npm 无法与模板顶层钉的新版去重，
   会在 gateway 下再装一份旧皮并被实际加载 —— 实测「顶层装 `store-api-node@0.6.3`，运行期加载 `0.4.1`」。
   模板 `package.json` 增加 `overrides.store-gateway-node.<皮>`，与顶层依赖同版本区间；实测改为
-  `store-api-node@0.6.3 deduped`，运行期不再加载旧皮。
+  `store-api-node@0.6.3 deduped`，运行期不再加载旧皮。本版模板的 `overrides` 已随皮肤表抬到
+  `store-api-node ^1.0.0`（网关同步升到 `^0.3.0`），新生成工程直接落在 1.0.0 线。
 - `bin/create.js` 的 `replaceBlock` 保留 `__*_END__` 标记行的缩进（此前会被压到行首）。
 
 ## 0.2.1 (2026-10-08)

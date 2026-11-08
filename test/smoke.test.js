@@ -194,7 +194,7 @@ test('--lang python --skins rest,graphql：gateway extras + import + build 调�
   try {
     assert.strictEqual(r.status, 0, r.stderr);
     const pt = fs.readFileSync(path.join(target, 'pyproject.toml'), 'utf8');
-    assert.ok(pt.includes('"store-gateway-py[rest,graphql]>=0.2.2"'), 'gateway extras 缺失');
+    assert.ok(pt.includes('"store-gateway-py[rest,graphql]>=0.3.0"'), 'gateway extras 缺失');
     const boot = fs.readFileSync(path.join(target, 'impl', 'bootstrap.py'), 'utf8');
     assert.ok(boot.includes('from store_gateway import build'), 'import 缺失');
     // build 是协程：必须 await；run() 是阻塞 uvicorn.run，不能在事件循环内调用
@@ -205,7 +205,7 @@ test('--lang python --skins rest,graphql：gateway extras + import + build 调�
   }
 });
 
-test('版本策略统一：模板依赖钉到已发布的 5.x 宿主 / 0.6.x 皮肤（禁止跨 major 漂移）', () => {
+test('版本策略统一：模板依赖钉到已发布的 6.x 宿主 / 1.0.0 线皮肤（禁止跨 major 漂移）', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'create-store-app-'));
   try {
     const nodeTarget = path.join(dir, 'node-demo');
@@ -214,20 +214,20 @@ test('版本策略统一：模板依赖钉到已发布的 5.x 宿主 / 0.6.x 皮
     assert.strictEqual(spawnSync(process.execPath, [CLI, pyTarget, '--lang', 'python', '--skins', 'rest,graphql', '--yes'], { encoding: 'utf8' }).status, 0);
 
     const pkg = JSON.parse(fs.readFileSync(path.join(nodeTarget, 'package.json'), 'utf8'));
-    assert.strictEqual(pkg.dependencies['nodejs-store'], '^5.1.3', 'nodejs-store 须钉已发布的 5.x');
-    assert.strictEqual(pkg.dependencies['store-api-node'], '^0.6.3');
-    assert.strictEqual(pkg.dependencies['store-graphql-node'], '^0.6.2');
-    assert.strictEqual(pkg.dependencies['store-grpc-node'], '^0.2.5');
-    // 网关 0.2.2 把皮钉在旧版本（api ^0.4.1 / graphql ^0.3.1）：必须用 overrides 对齐，
-    // 否则 npm 在 gateway 下装一份旧皮并被实际加载（真跑的不是顶层钉的版本）。
+    assert.strictEqual(pkg.dependencies['nodejs-store'], '^6.0.0', 'nodejs-store 须钉已发布的 6.x');
+    assert.strictEqual(pkg.dependencies['store-api-node'], '^1.0.0');
+    assert.strictEqual(pkg.dependencies['store-graphql-node'], '^1.0.0');
+    assert.strictEqual(pkg.dependencies['store-grpc-node'], '^1.0.0');
+    // 网关 0.3.0 自身虽已声明 `>=1.0.0 <2.0.0`，overrides 仍须保留：确保 gateway 子树解析到
+    // 与顶层同一份皮，不会被旧范围拖回 0.6.x / 0.2.x（真跑的不是顶层钉的版本）。
     const ov = pkg.overrides['store-gateway-node'];
-    assert.strictEqual(ov['store-api-node'], '^0.6.3');
-    assert.strictEqual(ov['store-graphql-node'], '^0.6.2');
-    assert.strictEqual(ov['store-grpc-node'], '^0.2.5');
+    assert.strictEqual(ov['store-api-node'], '^1.0.0');
+    assert.strictEqual(ov['store-graphql-node'], '^1.0.0');
+    assert.strictEqual(ov['store-grpc-node'], '^1.0.0');
 
     const pt = fs.readFileSync(path.join(pyTarget, 'pyproject.toml'), 'utf8');
-    assert.ok(pt.includes('"storepy>=5.3.2,<6.0.0"'), 'storepy 须有 6.0.0 上限，避免跨 major');
-    assert.ok(pt.includes('"store-gateway-py[rest,graphql]>=0.2.2"'), 'gateway-py 须钉已发布版本');
+    assert.ok(pt.includes('"storepy>=6.0.0,<7.0.0"'), 'storepy 须有 7.0.0 上限，避免跨 major');
+    assert.ok(pt.includes('"store-gateway-py[rest,graphql]>=0.3.0"'), 'gateway-py 须钉已发布版本');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

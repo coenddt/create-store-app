@@ -19,10 +19,10 @@ const readline = require('node:readline/promises');
 const LANGS = ['node', 'python'];
 const SKINS = ['rest', 'graphql', 'grpc'];                 // 网关三皮；MCP 本轮不做
 const NODE_SKIN_PKG = { rest: 'store-api-node', graphql: 'store-graphql-node', grpc: 'store-grpc-node' };
-// 皮肤版本表：与各仓 package.json / PyPI 实际已发布版本对齐（发布新皮肤时同步此表）。
-// node 侧用 caret（同 major 内升级），python 侧 gateway 用 >= 同 major 区间，两侧策略一致。
-const NODE_SKIN_VERSION = { rest: '0.6.3', graphql: '0.6.2', grpc: '0.2.5' };
-const PY_GATEWAY_VERSION = '0.2.2';
+// 皮肤版本表：与目标发布版本（1.0.0 线）对齐（发布新皮肤时同步此表）。
+// node 侧用 caret（同 major 内升级）；python 侧 gateway 用 `>=` 下限（未锁上限，与 pyproject 写法一致）。
+const NODE_SKIN_VERSION = { rest: '1.0.0', graphql: '1.0.0', grpc: '1.0.0' };
+const PY_GATEWAY_VERSION = '0.3.0';
 const DEFAULTS = { lang: 'node', skins: ['rest'] };
 const PLACEHOLDER = '__APP_NAME__';
 const TEMPLATES = path.join(__dirname, '..', 'templates');

@@ -187,7 +187,7 @@ test('node 模板：生成 → npm install → 起服务 → CRUD', { skip: !ENA
     const s = await crud(base);
     await contract(base);
     const pkg = JSON.parse(fs.readFileSync(path.join(dir, 'node_modules', 'nodejs-store', 'package.json'), 'utf8'));
-    assert.match(pkg.version, /^5\./, `宿主须为 5.x，实际 ${pkg.version}`);
+    assert.match(pkg.version, /^6\./, `宿主须为 6.x，实际 ${pkg.version}`);
     return s;
   });
   console.log(steps.join('\n'));

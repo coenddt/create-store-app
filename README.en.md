@@ -73,24 +73,28 @@ The two templates mirror each other file for file; the differences sit in the ru
 |---|---|---|
 | Runtime | Node.js `>=18` | Python `>=3.10` |
 | Dependency manifest | `package.json` | `pyproject.toml` |
-| Host | `nodejs-store ^4.0.0` | `storepy >=4.0.0` |
+| Host | `nodejs-store ^6.0.0` | `storepy >=6.0.0,<7.0.0` |
 | Mongo driver | `mongodb ^6.21.0` (`MongoClient`) | `pymongo >=4.9` (`AsyncMongoClient`) |
-| Entry point | `impl/bootstrap.js` calls `createApp({ datasource, config, fns, skins, reload })` | `impl/bootstrap.py` calls `create_app(...)`, then `store_gateway.build(...).run(...)` |
+| Entry point | `impl/bootstrap.js` calls `createApp({ datasource, schemas, fns, skins, reload })` | `impl/bootstrap.py` awaits `create_app(...)`, then `await store_gateway.build(...)` and serves with `uvicorn.Server(...).serve()` |
 | Publish script | `scripts/publish-defs.js` | `scripts/publish-defs.py` (standard-library `urllib` only) |
 
 `schema/<app>/Order.json` is byte-identical in both templates; computed columns declare only a `fnRef`, with the implementation living in `impl/fns.js` or `impl/fns.py`. The only divergence is the shape of the smoke cases: Node uses HTTP `{ method, path, expect }`, Python uses GQL `{ gql, expect }`.
+
+The generated project is a **single-database** skeleton: at runtime definitions under `schema/<app>/*.json` are registered one by one (`schemas`), not loaded through the `config` directory. The host contract forbids commands in the db-instance form from carrying `database`, while directory semantics would inject `database` into business schemas — the two are mutually exclusive; a single-database application uses the db instance (Node `client.db(name)` / Python `client[name]`), and control-plane tables share that database. For multiple or cross-database setups, pass a `MongoClient` plus `config` and declare the database name via `schema.database`. `store.config.json` stays for `scripts/publish-defs.*`.
 
 ### 3. Skins are injected, not a second template set
 
 A skin is not a separate template directory; it is a **marked-region replacement** inside the same template. Node injects the startup block between `// __SKINS_START__` and `// __SKINS_END__` in `impl/bootstrap.js` and rewrites the `"__SKIN_DEPS__"` members of `package.json`; Python injects between `# __SKINS_IMPORT_START__` / `# __SKINS_END__` and `# __SKINS_START__` / `# __SKINS_END__`, and writes extras into `pyproject.toml`.
 
-| Skin | Node dependency (`^0.1.0`) and wiring | Python extras and wiring |
+| Skin | Node dependency (pinned in `bin/create.js`) and wiring | Python extras and wiring |
 |---|---|---|
 | `rest` (default) | `store-api-node`, `{ enabled: true, prefix: '/api' }` | `store-gateway-py[rest]`, `rest={"enabled": True, ...}` |
 | `graphql` | `store-graphql-node`, `{ enabled: true, path: '/graphql' }` | `store-gateway-py[graphql]` |
 | `grpc` | `store-grpc-node`, `GRPC_PORT` defaults to `50051` | `store-gateway-py[grpc]` |
 
 A missing marker raises `ERR_TEMPLATE`; the tool never emits a project where a skin was selected but not wired. `skins.http` is always enabled (`PORT`, default `3000`) and does not count as a skin; `--skins` requires at least one.
+
+Template dependencies are pinned to the 1.0.0 line (shipping in this batch; not yet on the registry): on the Node side `nodejs-store ^6.0.0`, `store-gateway-node ^0.3.0`, and all three skins at `store-api-node ^1.0.0` / `store-graphql-node ^1.0.0` / `store-grpc-node ^1.0.0` (gateway 0.3.0 also requires `>=1.0.0 <2.0.0`, so mixing an old skin either fails to install or breaks at runtime with a schema error); on the Python side `storepy>=6.0.0,<7.0.0` and `store-gateway-py>=0.3.0`. The template `package.json` uses `overrides.store-gateway-node` to align the gateway's transitive skins to the same ranges, so a project never installs a new skin at the top level yet loads the gateway's old copy at runtime.
 
 ### 4. The generated tree (Node template + default REST)
 
@@ -114,6 +118,45 @@ acme-orders/
 ```
 
 The Python template is isomorphic: `pyproject.toml` replaces `package.json`, `impl/bootstrap.py` / `impl/fns.py` replace the `.js` counterparts, and every other directory and file name is identical.
+
+### 5. How a generated project runs
+
+A generated project is a single-database skeleton: `datasource` is a db instance and `schemas` are registered one by one from `schema/<app>/*.json`; nothing is loaded through the `config` directory.
+
+```js
+// impl/bootstrap.js (excerpt)
+const schemas = load.collectFiles([SCHEMA_ROOT]).map((f) => f.defn);
+await createApp({
+  datasource: client.db(dbName),          // a db instance, not { client, config }
+  schemas,
+  fns,
+  skins: { http: { port: Number(process.env.PORT || 3000) }, rest: { enabled: true, prefix: '/api' } },
+});
+```
+
+```python
+# impl/bootstrap.py (excerpt)
+app = await create_app(datasource=client[db_name],
+                       schemas=load_schemas(ROOT),
+                       fns=FNS)
+store = app["store"]
+gw = await build(store, rest={"enabled": True, "prefix": "/api"})
+_server = uvicorn.Server(uvicorn.Config(gw.app,
+    host="127.0.0.1", port=int(os.environ.get("PORT", "3000")), log_level="warning"))
+await _server.serve()
+```
+
+Template constraints that decide whether the service starts:
+
+| Location | Shape | Why |
+|---|---|---|
+| `impl/bootstrap.js` | `datasource: client.db(dbName)` + `schemas` | In the db-instance form a command must not carry `database`; loading through the `config` directory injects `database` into business schemas, and the two are mutually exclusive (any CRUD returns 500) |
+| `impl/bootstrap.py` | `datasource=client[db_name]` + `load_schemas()` reading `schema/*/*.json` | Same semantics as Node; `schema/<app>/` is physical organisation only |
+| `impl/bootstrap.py` | `await uvicorn.Server(uvicorn.Config(gw.app, ...)).serve()` | `build()` is a coroutine and must be awaited; `gw.run()` calls `uvicorn.run` inside the event loop and raises `RuntimeError` |
+| `pyproject.toml` | `[tool.setuptools] packages = []` | `impl/` `schema/` `seed/` `cases/` are multiple top-level directories; without an explicit empty package set, `pip install -e .` fails with a flat-layout error in a clean venv |
+| `schema/<app>/Order.json` | `"amount": { "type": "float" }` | `number` is not in the skin vocabulary and silently degrades to the `JSON` scalar on the GraphQL side |
+
+`store.config.json` remains for `scripts/publish-defs.*` and no longer participates in runtime loading. **Upgrading `create-store-app` never rewrites an existing project**: template changes affect only projects generated afterwards, and existing projects keep running with their current code and configuration (this release is entirely non-breaking).
 
 ## Run it
 
@@ -148,7 +191,7 @@ node bin/store-app.js create acme-orders --lang node --skins rest,graphql,grpc -
 node bin/store-app.js list          # prints the version, available languages, available skins
 ```
 
-The repository's own test suite is `npm test` (equivalent to `node --test`): 9 cases cover generation for both templates, placeholder replacement, injection of the three skins and the `0/2/3` exit-code contract. All pass today.
+The repository's own test suite is `npm test` (equivalent to `node --test`): 12 cases in total. 10 smoke cases cover generation for both templates, placeholder replacement, injection of the three skins, dependency pinning and the `0/2/3` exit-code contract, and all pass today; the other 2 (real generate → install → serve → CRUD) only run when `STORE_E2E=1` is set and are skipped by default. The full path including the contract matrix runs under `npm run test:e2e` (also needs `STORE_E2E=1` and a local MongoDB; CI already runs it with a `mongo:7` service).
 
 ## Spec snippet (SPEC)
 

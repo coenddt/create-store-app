@@ -73,7 +73,7 @@ else fs.writeFileSync(dst, text.split(PLACEHOLDER).join(appName));
 |---|---|---|
 | 运行时 | Node.js `>=18` | Python `>=3.10` |
 | 依赖清单 | `package.json` | `pyproject.toml` |
-| 宿主 | `nodejs-store ^5.1.3` | `storepy >=5.3.2,<6.0.0` |
+| 宿主 | `nodejs-store ^6.0.0` | `storepy >=6.0.0,<7.0.0` |
 | Mongo 驱动 | `mongodb ^6.21.0`（`MongoClient`） | `pymongo >=4.9`（`AsyncMongoClient`） |
 | 入口 | `impl/bootstrap.js` 调 `createApp({ datasource, schemas, fns, skins, reload })` | `impl/bootstrap.py` 先 `await create_app(...)`，再 `await store_gateway.build(...)` + `uvicorn.Server(...).serve()` |
 | 发布脚本 | `scripts/publish-defs.js` | `scripts/publish-defs.py`（只用标准库 `urllib`） |
@@ -93,6 +93,8 @@ else fs.writeFileSync(dst, text.split(PLACEHOLDER).join(appName));
 | `grpc` | `store-grpc-node`，`GRPC_PORT` 缺省 `50051` | `store-gateway-py[grpc]` |
 
 标记缺失时直接抛 `ERR_TEMPLATE`，不会生成一个"皮选了但没接上"的工程。`skins.http` 固定启用（`PORT`，默认 `3000`），它不算协议皮；`--skins` 至少要有 1 个。
+
+模板依赖钉在 1.0.0 线（随本批次发布，registry 尚未上线）：Node 侧 `nodejs-store ^6.0.0`、`store-gateway-node ^0.3.0`，三个皮肤统一为 `store-api-node ^1.0.0` / `store-graphql-node ^1.0.0` / `store-grpc-node ^1.0.0`（网关 0.3.0 的依赖下限也是 `>=1.0.0 <2.0.0`，混用旧皮会装不上或运行期报 schema 错误）；Python 侧 `storepy>=6.0.0,<7.0.0`、`store-gateway-py>=0.3.0`。模板 `package.json` 的 `overrides.store-gateway-node` 把网关内的传递依赖对齐到同一版本区间，避免「顶层装的是新版皮、运行期加载的是网关内旧皮」。
 
 ### 4. 生成后的目录（Node 模板 + 默认 REST）
 
@@ -116,6 +118,45 @@ acme-orders/
 ```
 
 Python 模板同构：`pyproject.toml` 取代 `package.json`，`impl/bootstrap.py` / `impl/fns.py` 取代对应的 `.js`，其余目录与文件名一致。
+
+### 5. 生成工程的运行形态
+
+生成物是单库骨架：`datasource` 直接给 db 实例，`schemas` 按 `schema/<app>/*.json` 逐条注册，不走 `config` 目录装载。
+
+```js
+// impl/bootstrap.js（节选）
+const schemas = load.collectFiles([SCHEMA_ROOT]).map((f) => f.defn);
+await createApp({
+  datasource: client.db(dbName),          // db 实例，不是 { client, config }
+  schemas,
+  fns,
+  skins: { http: { port: Number(process.env.PORT || 3000) }, rest: { enabled: true, prefix: '/api' } },
+});
+```
+
+```python
+# impl/bootstrap.py（节选）
+app = await create_app(datasource=client[db_name],
+                       schemas=load_schemas(ROOT),
+                       fns=FNS)
+store = app["store"]
+gw = await build(store, rest={"enabled": True, "prefix": "/api"})
+_server = uvicorn.Server(uvicorn.Config(gw.app,
+    host="127.0.0.1", port=int(os.environ.get("PORT", "3000")), log_level="warning"))
+await _server.serve()
+```
+
+与「能起得来」直接相关的模板约束：
+
+| 位置 | 形态 | 原因 |
+|---|---|---|
+| `impl/bootstrap.js` | `datasource: client.db(dbName)` + `schemas` | db 实例形态下命令不得携带 `database`；`config` 目录装载会给业务 schema 注入 `database`，两者互斥（任一 CRUD 都 500） |
+| `impl/bootstrap.py` | `datasource=client[db_name]` + `load_schemas()` 读 `schema/*/*.json` | 与 Node 保持同一语义；`schema/<app>/` 只作物理组织 |
+| `impl/bootstrap.py` | `await uvicorn.Server(uvicorn.Config(gw.app, ...)).serve()` | `build()` 是协程须 `await`；`gw.run()` 在事件循环内调 `uvicorn.run` 会抛 `RuntimeError` |
+| `pyproject.toml` | `[tool.setuptools] packages = []` | `impl/` `schema/` `seed/` `cases/` 是多个顶层目录，不声明空包集时干净 venv 里 `pip install -e .` 会触发 flat-layout 报错 |
+| `schema/<app>/Order.json` | `"amount": { "type": "float" }` | `number` 不在皮肤词表内，GraphQL 侧会静默退化为 `JSON` 标量 |
+
+`store.config.json` 仍保留给 `scripts/publish-defs.*` 使用，不再参与运行期装载。**升级 `create-store-app` 不会改写任何已生成工程**：模板变化只影响此后新生成的工程，已生成工程保持原代码与配置仍可运行（本版全部为非破坏改动）。
 
 ## 跑起来
 
@@ -150,7 +191,7 @@ node bin/store-app.js create acme-orders --lang node --skins rest,graphql,grpc -
 node bin/store-app.js list          # 打印版本、可用语言、可用协议皮
 ```
 
-本仓自测即 `npm test`（等价 `node --test`）：9 条用例覆盖两种模板的生成、占位符替换、三种皮的注入与 `0/2/3` 退出码契约，当前全部通过。
+本仓自测即 `npm test`（等价 `node --test`）：12 条用例，其中 10 条冒烟用例覆盖两种模板的生成、占位符替换、三种皮的注入、依赖钉定与 `0/2/3` 退出码契约，当前全部通过；另 2 条真实生成 → 安装 → 起服务 → CRUD 用例需设 `STORE_E2E=1` 才执行，默认跳过。完整链路（含契约矩阵）由 `npm run test:e2e` 承担（同样需 `STORE_E2E=1` 且本机有 MongoDB；CI 已带 `mongo:7` service 自动执行）。
 
 ## 规范片段（SPEC）
 
