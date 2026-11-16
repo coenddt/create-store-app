@@ -199,7 +199,7 @@ function applySkins(target, lang, skins) {
       return replaceBlock(out, '# __SKINS_START__', '# __SKINS_END__', pySkinsBlock(skins));
     });
     replaceFile(path.join(target, 'pyproject.toml'),
-      (t) => replaceLiteral(t, ', "__SKIN_DEPS__"', pyDepsReplacement(skins)));
+      (t) => replaceLiteral(t, ', "skin_deps_placeholder"', pyDepsReplacement(skins)));
   }
 }
 

@@ -12,12 +12,13 @@
 import json
 import os
 import sys
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
 from py_store import load
 
-CONFIG_FILE = Path(__file__).resolve().parent.parent / 'store.config.json'
+CONFIG_FILE = Path(__file__).resolve().parent.parent / "store.config.json"
 
 
 def plan_defs(config_path=CONFIG_FILE):
@@ -25,36 +26,50 @@ def plan_defs(config_path=CONFIG_FILE):
     → core 纯规划落点与主从。返回装载项 ``[{defn, location}]``（主在前、其后从）。
     """
     cfg, base_dir = load.read_config(str(config_path))
-    roots = [os.path.abspath(os.path.join(base_dir, r)) for r in (cfg.get('defs') or [])]
+    roots = [
+        os.path.abspath(os.path.join(base_dir, r)) for r in (cfg.get("defs") or [])
+    ]
     files = load.collect_files(roots)
     return load.plan_load(cfg, files)
 
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
-    dry_run = '--dry-run' in argv
-    if not dry_run and not os.environ.get('META_URL'):
-        print('ERR:PUBLISH 需要 META_URL', file=sys.stderr)
+    dry_run = "--dry-run" in argv
+    if not dry_run and not os.environ.get("META_URL"):
+        print("ERR:PUBLISH 需要 META_URL", file=sys.stderr)
+        return 1
+    # scheme 白名单：META_URL 仅接受 http/https（禁 file:// 等非 HTTP 传输面）
+    if os.environ.get("META_URL") and urllib.parse.urlparse(
+        os.environ["META_URL"]
+    ).scheme.lower() not in ("http", "https"):
+        print("ERR:PUBLISH META_URL 仅支持 http/https scheme", file=sys.stderr)
         return 1
     try:
         items = plan_defs()
-    except Exception as e:                                     # ERR:LOAD（主重复 / 库未声明 / kind 非法…）
+    except Exception as e:  # ERR:LOAD（主重复 / 库未声明 / kind 非法…）
         print(str(e), file=sys.stderr)
         return 1
-    masters = [it for it in items if not (it.get('defn') or {}).get('replica')]  # 只发布主定义
+    masters = [
+        it for it in items if not (it.get("defn") or {}).get("replica")
+    ]  # 只发布主定义
     failed = 0
     for it in masters:
-        defn = it['defn']
-        loc = it.get('location') or {}
-        place = '/'.join(str(loc[k]) for k in ('source', 'database', 'schema') if loc.get(k))
+        defn = it["defn"]
+        loc = it.get("location") or {}
+        place = "/".join(
+            str(loc[k]) for k in ("source", "database", "schema") if loc.get(k)
+        )
         if dry_run:
             print(f"[dry] {defn.get('name')} {place}")
             continue
         req = urllib.request.Request(
             f"{os.environ['META_URL']}/meta/defs",
-            data=json.dumps({'defn': defn, 'actor': os.environ.get('ACTOR', 'ci')}).encode('utf8'),
-            headers={'content-type': 'application/json'},
-            method='POST',
+            data=json.dumps(
+                {"defn": defn, "actor": os.environ.get("ACTOR", "ci")}
+            ).encode("utf8"),
+            headers={"content-type": "application/json"},
+            method="POST",
         )
         try:
             with urllib.request.urlopen(req) as r:
@@ -68,5 +83,5 @@ def main(argv=None):
     return 1 if failed else 0
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     sys.exit(main())
