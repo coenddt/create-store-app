@@ -1,3 +1,5 @@
+'use strict';
+
 const path = require('node:path');
 const fns = require('./fns');
 const { createApp, load } = require('nodejs-store');
