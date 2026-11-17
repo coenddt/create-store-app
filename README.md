@@ -30,7 +30,7 @@
 | 定义落点解析 | 否，交给宿主 | 目录层级 + `store.config.json`，由 core 纯规划 |
 | 业务逻辑 / 迁移 / 认证 | 否 | 生成后由你补，见「边界」 |
 
-参数来自 [`bin/create.js`](bin/create.js)：
+参数来自 [`bin/lib/args.js`](bin/lib/args.js)：
 
 | 参数 | 取值 | 默认 | 含义 |
 |---|---|---|---|
@@ -47,7 +47,7 @@
 
 ### 1. 一次递归复制，两处改名
 
-[`bin/create.js`](bin/create.js) 的 `copyTree()` 只做一件事：对每个目录项先替换名字，再决定递归还是写文件；写文件时再对全文替换一次。
+[`bin/lib/skins.js`](bin/lib/skins.js) 的 `copyTree()` 只做一件事：对每个目录项先替换名字，再决定递归还是写文件；写文件时再对全文替换一次。
 
 ```js
 const name = entry.name.split(PLACEHOLDER).join(appName);
@@ -86,7 +86,7 @@ else fs.writeFileSync(dst, text.split(PLACEHOLDER).join(appName));
 
 协议皮不是不同的模板目录，而是对同一份模板做**标记区间替换**。Node 注入 `impl/bootstrap.js` 的 `// __SKINS_START__` 与 `// __SKINS_END__` 之间的装配块，并改写 `package.json` 里的 `"__SKIN_DEPS__"` 成员；Python 注入 `# __SKINS_IMPORT_START__` / `# __SKINS_END__` 与 `# __SKINS_START__` / `# __SKINS_END__`，并把 extras 写进 `pyproject.toml`。
 
-| 皮 | Node 依赖（版本表见 `bin/create.js`）与装配 | Python extras 与装配 |
+| 皮 | Node 依赖（版本表见 `bin/lib/skins.js`）与装配 | Python extras 与装配 |
 |---|---|---|
 | `rest`（默认） | `store-api-node`，`{ enabled: true, prefix: '/api' }` | `store-gateway-py[rest]`，`rest={"enabled": True, ...}` |
 | `graphql` | `store-graphql-node`，`{ enabled: true, path: '/graphql' }` | `store-gateway-py[graphql]` |

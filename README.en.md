@@ -30,7 +30,7 @@ The whole claim fits in one sentence: **generate the smallest complete file set 
 | Resolve definition locations | no, the host does | directory layout plus `store.config.json`, planned by the core alone |
 | Business logic / migration / auth | no | you add them after generation; see "Boundaries" |
 
-Arguments come from [`bin/create.js`](bin/create.js):
+Arguments come from [`bin/lib/args.js`](bin/lib/args.js):
 
 | Argument | Values | Default | Meaning |
 |---|---|---|---|
@@ -47,7 +47,7 @@ There are only three exit codes: `0` success; `2` argument or template error (`E
 
 ### 1. One recursive copy, two renames
 
-`copyTree()` in [`bin/create.js`](bin/create.js) does one thing: for every directory entry it replaces the name first, then decides whether to recurse or write a file; writing a file replaces the full text once more.
+`copyTree()` in [`bin/lib/skins.js`](bin/lib/skins.js) does one thing: for every directory entry it replaces the name first, then decides whether to recurse or write a file; writing a file replaces the full text once more.
 
 ```js
 const name = entry.name.split(PLACEHOLDER).join(appName);
@@ -86,7 +86,7 @@ The generated project is a **single-database** skeleton: at runtime definitions 
 
 A skin is not a separate template directory; it is a **marked-region replacement** inside the same template. Node injects the startup block between `// __SKINS_START__` and `// __SKINS_END__` in `impl/bootstrap.js` and rewrites the `"__SKIN_DEPS__"` members of `package.json`; Python injects between `# __SKINS_IMPORT_START__` / `# __SKINS_END__` and `# __SKINS_START__` / `# __SKINS_END__`, and writes extras into `pyproject.toml`.
 
-| Skin | Node dependency (pinned in `bin/create.js`) and wiring | Python extras and wiring |
+| Skin | Node dependency (pinned in `bin/lib/skins.js`) and wiring | Python extras and wiring |
 |---|---|---|
 | `rest` (default) | `store-api-node`, `{ enabled: true, prefix: '/api' }` | `store-gateway-py[rest]`, `rest={"enabled": True, ...}` |
 | `graphql` | `store-graphql-node`, `{ enabled: true, path: '/graphql' }` | `store-gateway-py[graphql]` |
