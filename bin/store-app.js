@@ -52,28 +52,41 @@ function flattenParams(pkg) {
   return argv;
 }
 
-function main(argv) {
-  let args = argv.slice();
+/** --params-file 解析 → { args }（无该参数时原样返回）或 { error }（错误文案交给 fail） */
+function loadParamsFile(args) {
   const pf = args.indexOf('--params-file');
-  if (pf >= 0) {
-    const file = args[pf + 1];
-    if (!file) return fail('--params-file 缺少取值');
-    let parsed;
-    try { parsed = JSON.parse(fs.readFileSync(file, 'utf8')); }
-    catch (e) { return fail(`无法读取参数文件 ${file}: ${e.message}`); }
-    args = flattenParams(parsed);
+  if (pf < 0) return { args };
+  const file = args[pf + 1];
+  if (!file) return { error: '--params-file 缺少取值' };
+  try {
+    return { args: flattenParams(JSON.parse(fs.readFileSync(file, 'utf8'))) };
+  } catch (e) {
+    return { error: `无法读取参数文件 ${file}: ${e.message}` };
   }
+}
+
+/** list 子命令：只认 --json，其余参数报未知 */
+function cmdListStrict(args) {
+  const unknown = args.slice(1).filter((a) => a !== '--json');
+  if (unknown.length) return fail(`未知参数 ${unknown[0]}`);
+  return cmdList(args.includes('--json'));
+}
+
+/** 子命令分派（args 已展开 --params-file） */
+function dispatch(args) {
   const cmd = args[0];
   if (cmd === undefined) { process.stdout.write(HELP + '\n'); return 0; }
   if (cmd === '--version' || cmd === '-v') { process.stdout.write(`create-store-app v${PKG.version}\n`); return 0; }
   if (cmd === '--help' || cmd === '-h') { process.stdout.write(HELP + '\n'); return 0; }
-  if (cmd === 'list') {
-    const unknown = args.slice(1).filter((a) => a !== '--json');
-    if (unknown.length) return fail(`未知参数 ${unknown[0]}`);
-    return cmdList(args.includes('--json'));
-  }
+  if (cmd === 'list') return cmdListStrict(args);
   if (cmd === 'create') return cmdCreate(args.slice(1));
   return fail(`未知子命令 ${cmd}`);
+}
+
+function main(argv) {
+  const params = loadParamsFile(argv.slice());
+  if (params.error) return fail(params.error);
+  return dispatch(params.args);
 }
 
 if (require.main === module) process.exit(main(process.argv.slice(2)));

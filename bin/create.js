@@ -38,26 +38,59 @@ function fail(code, msg) {
   process.exit(code === 'ERR_ARGS' ? 2 : 3);
 }
 
+/** `--lang`：取下一个 argv（缺失即报错）；返回额外消耗的 argv 个数 */
+function setLang(o, argv, i) {
+  o.lang = argv[i + 1];
+  if (o.lang === undefined) fail('ERR_ARGS', '--lang 缺少取值');
+  return 1;
+}
+
+/** `--skins`：逗号分隔 → 去空去空格（缺失即报错）；返回额外消耗的 argv 个数 */
+function setSkins(o, argv, i) {
+  const v = argv[i + 1];
+  if (v === undefined) fail('ERR_ARGS', '--skins 缺少取值');
+  o.skins = v ? v.split(',').map((s) => s.trim()).filter(Boolean) : [];
+  return 1;
+}
+
+/** flag 分派表：无值 flag 只置位（返回 undefined），有值 flag 返回额外消耗个数 */
+const FLAG_SETTERS = {
+  '--force': (o) => { o.force = true; },
+  '--yes': (o) => { o.yes = true; },
+  '-h': (o) => { o.help = true; },
+  '--help': (o) => { o.help = true; },
+  '--lang': (o, argv, i) => setLang(o, argv, i),
+  '--skins': (o, argv, i) => setSkins(o, argv, i),
+};
+
+/** 校验 --lang 取值（null 表示未指定，放过） */
+function checkLang(o) {
+  if (o.lang !== null && !LANGS.includes(o.lang)) {
+    fail('ERR_ARGS', `不支持的语言 ${o.lang}（可选 ${LANGS.join(' | ')}）`);
+  }
+}
+
+/** 校验 --skins 取值：全部合法且至少 1 个（null 表示未指定，放过） */
+function checkSkins(o) {
+  if (o.skins === null) return;
+  const bad = o.skins.filter((s) => !SKINS.includes(s));
+  if (bad.length) fail('ERR_ARGS', `不支持的协议皮 ${bad.join(',')}（可选 ${SKINS.join(' | ')}）`);
+  if (o.skins.length === 0) fail('ERR_ARGS', '至少选择 1 个协议皮');
+}
+
 /** 纯函数：argv → {dir, lang, skins, force, yes, help}；参数非法即 fail */
 function resolveOptions(argv) {
   const o = { dir: null, lang: null, skins: null, force: false, yes: false, help: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === '--force') o.force = true;
-    else if (a === '--yes') o.yes = true;
-    else if (a === '-h' || a === '--help') o.help = true;
-    else if (a === '--lang') { o.lang = argv[++i]; if (o.lang === undefined) fail('ERR_ARGS', '--lang 缺少取值'); }
-    else if (a === '--skins') { const v = argv[++i]; if (v === undefined) fail('ERR_ARGS', '--skins 缺少取值'); o.skins = v ? v.split(',').map((s) => s.trim()).filter(Boolean) : []; }
-    else if (a.startsWith('-')) fail('ERR_ARGS', `未知参数 ${a}`);
-    else if (o.dir === null) o.dir = a;
-    else fail('ERR_ARGS', `多余参数 ${a}`);
+    const setter = FLAG_SETTERS[a];
+    if (setter) { i += setter(o, argv, i) || 0; continue; }
+    if (a.startsWith('-')) fail('ERR_ARGS', `未知参数 ${a}`);
+    if (o.dir !== null) fail('ERR_ARGS', `多余参数 ${a}`);
+    o.dir = a;
   }
-  if (o.lang !== null && !LANGS.includes(o.lang)) fail('ERR_ARGS', `不支持的语言 ${o.lang}（可选 ${LANGS.join(' | ')}）`);
-  if (o.skins !== null) {
-    const bad = o.skins.filter((s) => !SKINS.includes(s));
-    if (bad.length) fail('ERR_ARGS', `不支持的协议皮 ${bad.join(',')}（可选 ${SKINS.join(' | ')}）`);
-    if (o.skins.length === 0) fail('ERR_ARGS', '至少选择 1 个协议皮');
-  }
+  checkLang(o);
+  checkSkins(o);
   return o;
 }
 
@@ -203,51 +236,75 @@ function applySkins(target, lang, skins) {
   }
 }
 
-async function main() {
-  const o = resolveOptions(process.argv.slice(2));
-  if (o.help) { process.stdout.write(USAGE + '\n'); process.exit(0); }
-
-  // 非 TTY 且完全未指定（无 --yes / --lang）：
-  //   无 <target-dir> ⇒ 报错退 2（禁静默挂起）；给了 <target-dir> ⇒ 参数式调用，语言/皮取默认
+/** 非 TTY 且完全未指定：无 <target-dir> ⇒ 报错退 2（禁静默挂起） */
+function assertInvocation(o) {
   if (!o.yes && !o.lang && !process.stdin.isTTY && !o.dir) {
     fail('ERR_ARGS', '非交互终端请显式传 --lang（或用 --yes 取默认）');
   }
-  const interactive = !o.yes && !o.lang && !!process.stdin.isTTY;   // 无 --yes / --lang 且 TTY ⇒ 进入问答
+}
 
-  let dir = o.dir;
-  if (!dir) {
-    if (!interactive) fail('ERR_ARGS', '缺少 <target-dir>');
-    dir = await askDir();
-    if (!dir) fail('ERR_ARGS', '缺少 <target-dir>');
-  }
-  const lang = o.lang || (interactive ? await askLang() : DEFAULTS.lang);
+/** 目标目录：显式参数优先，否则交互问答（非交互缺参即报错） */
+async function resolveDir(o, interactive) {
+  if (o.dir) return o.dir;
+  if (!interactive) fail('ERR_ARGS', '缺少 <target-dir>');
+  const dir = await askDir();
+  if (!dir) fail('ERR_ARGS', '缺少 <target-dir>');
+  return dir;
+}
+
+/** 协议皮：显式参数优先，否则交互问答 / 默认值；至少 1 个 */
+async function resolveSkins(o, interactive) {
   const skins = o.skins || (interactive ? await askSkins() : DEFAULTS.skins);
   if (!skins.length) fail('ERR_ARGS', '至少选择 1 个协议皮');
+  return skins;
+}
 
-  const templateDir = path.join(TEMPLATES, lang);
-  if (!fs.existsSync(templateDir)) fail('ERR_ARGS', `模板缺失：${templateDir}`);
-
-  const target = path.resolve(dir);
-  const appName = path.basename(target);
-
-  if (fs.existsSync(target)) {
-    if (!fs.statSync(target).isDirectory()) fail('ERR_TARGET_EXISTS', `目标已存在且不是目录：${target}`);
-    if (fs.readdirSync(target).length > 0 && !o.force) {
-      // 非交互（--yes / 非 TTY）不覆盖，沿用退出码 3；TTY 时询问是否覆盖（等价 --force）
-      if (o.yes || !process.stdin.isTTY) fail('ERR_TARGET_EXISTS', `目标目录已存在且非空（加 --force 覆盖）：${target}`);
-      const yn = (await ask('目标目录已存在且非空，覆盖？(y/N): ')).trim().toLowerCase();
-      if (yn !== 'y' && yn !== 'yes') fail('ERR_TARGET_EXISTS', `目标目录已存在且非空（加 --force 覆盖）：${target}`);
-    }
+/** 目标目录占用校验：非目录 / 非空且未 --force 即拒绝（TTY 时询问覆盖） */
+async function confirmOverwrite(target, o) {
+  if (!fs.existsSync(target)) return;
+  if (!fs.statSync(target).isDirectory()) {
+    fail('ERR_TARGET_EXISTS', `目标已存在且不是目录：${target}`);
   }
+  if (fs.readdirSync(target).length === 0 || o.force) return;
+  // 非交互（--yes / 非 TTY）不覆盖，沿用退出码 3；TTY 时询问是否覆盖（等价 --force）
+  if (o.yes || !process.stdin.isTTY) {
+    fail('ERR_TARGET_EXISTS', `目标目录已存在且非空（加 --force 覆盖）：${target}`);
+  }
+  const yn = (await ask('目标目录已存在且非空，覆盖？(y/N): ')).trim().toLowerCase();
+  if (yn !== 'y' && yn !== 'yes') {
+    fail('ERR_TARGET_EXISTS', `目标目录已存在且非空（加 --force 覆盖）：${target}`);
+  }
+}
 
-  copyTree(templateDir, target, appName);
-  applySkins(target, lang, skins);
+/** 成功收尾输出（node / python 的下一步提示） */
+function reportDone(lang, target, dir) {
   process.stdout.write(`已生成 ${lang} 应用骨架：${target}\n`);
   process.stdout.write(
     lang === 'node'
       ? `下一步: cd ${dir} && npm install && npm start\n`
       : `下一步: cd ${dir} && pip install -e . && python impl/bootstrap.py\n`
   );
+}
+
+async function main() {
+  const o = resolveOptions(process.argv.slice(2));
+  if (o.help) { process.stdout.write(USAGE + '\n'); process.exit(0); }
+
+  assertInvocation(o);
+  const interactive = !o.yes && !o.lang && !!process.stdin.isTTY;   // 无 --yes / --lang 且 TTY ⇒ 进入问答
+
+  const dir = await resolveDir(o, interactive);
+  const lang = o.lang || (interactive ? await askLang() : DEFAULTS.lang);
+  const skins = await resolveSkins(o, interactive);
+
+  const templateDir = path.join(TEMPLATES, lang);
+  if (!fs.existsSync(templateDir)) fail('ERR_ARGS', `模板缺失：${templateDir}`);
+
+  const target = path.resolve(dir);
+  await confirmOverwrite(target, o);
+  copyTree(templateDir, target, path.basename(target));
+  applySkins(target, lang, skins);
+  reportDone(lang, target, dir);
   process.exit(0);
 }
 

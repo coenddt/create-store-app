@@ -25,25 +25,48 @@ function planDefs(configPath = CONFIG_FILE) {
   return load.planLoad(config, files);
 }
 
+/** 非 dry-run 必须有 META_URL（缺即退 1，不静默） */
+function assertPublishEnv(dryRun) {
+  if (!dryRun && !process.env.META_URL) { console.error('ERR:PUBLISH 需要 META_URL'); process.exit(1); }
+}
+
+/** 规划并只保留主定义（`replica: true` 的从定义不进控制面）；规划失败退出码 1 */
+function loadMasters() {
+  try {
+    return planDefs().filter((it) => !(it.defn && it.defn.replica));
+  } catch (e) {
+    console.error(String(e.message || e));
+    process.exit(1);
+  }
+}
+
+/** 落点字符串 source/database/schema（缺段跳过） */
+function placeOf(it) {
+  const loc = it.location || {};
+  return [loc.source, loc.database, loc.schema].filter(Boolean).join('/');
+}
+
+/** 发布单条主定义；返回是否成功（失败已在此打印） */
+async function publishOne(it, place) {
+  const r = await fetch(`${process.env.META_URL}/meta/defs`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ defn: it.defn, actor: process.env.ACTOR || 'ci' }),
+  });
+  if (r.ok) { console.log(`[publish] ${it.defn.name} ${place} ok`); return true; }
+  console.error(`[publish] ${it.defn.name} 失败 ${r.status} ${await r.text()}`);
+  return false;
+}
+
 async function main() {
   const dryRun = process.argv.includes('--dry-run');
-  if (!dryRun && !process.env.META_URL) { console.error('ERR:PUBLISH 需要 META_URL'); process.exit(1); }
-  let items;
-  try { items = planDefs(); } catch (e) { console.error(String(e.message || e)); process.exit(1); }
-  const masters = items.filter((it) => !(it.defn && it.defn.replica));  // 只发布主定义
+  assertPublishEnv(dryRun);
+  const masters = loadMasters();
   let failed = 0;
   for (const it of masters) {
-    const loc = it.location || {};
-    const place = [loc.source, loc.database, loc.schema].filter(Boolean).join('/');
+    const place = placeOf(it);
     if (dryRun) { console.log(`[dry] ${it.defn.name} ${place}`); continue; }
-    const r = await fetch(`${process.env.META_URL}/meta/defs`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ defn: it.defn, actor: process.env.ACTOR || 'ci' }),
-    });
-    if (r.ok) { console.log(`[publish] ${it.defn.name} ${place} ok`); continue; }
-    failed += 1;
-    console.error(`[publish] ${it.defn.name} 失败 ${r.status} ${await r.text()}`);
+    if (!(await publishOne(it, place))) failed += 1;
   }
   // 用 exitCode 而非 process.exit：立即退出会在 undici 句柄关闭途中触发 libuv 断言（Windows）
   process.exitCode = failed ? 1 : 0;

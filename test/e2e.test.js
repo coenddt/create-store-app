@@ -20,9 +20,11 @@ const ENABLED = process.env.STORE_E2E === '1';
 const CREATE = path.join(__dirname, '..', 'bin', 'create.js');
 const MONGO_URI = process.env.MONGO_URI || 'mongodb://127.0.0.1:27017';
 
-function req(base, method, p, body, headers = {}, raw) {
+/** HTTP 请求：额外请求头与原始体/body 二选一（缺省 headers 空、raw 未给） */
+function req(base, method, p, body, extra = {}) {
+  const headers = extra.headers || {};
   return new Promise((resolve, reject) => {
-    const data = raw !== undefined ? raw : (body === undefined ? null : JSON.stringify(body));
+    const data = extra.raw !== undefined ? extra.raw : (body === undefined ? null : JSON.stringify(body));
     const r = http.request(base + p, {
       method,
       headers: {
@@ -161,13 +163,13 @@ async function contract(base) {
   };
   const auth = { 'x-user-id': 'u1', 'x-role': 'member' };
 
-  check('POST 非法 JSON', await req(base, 'POST', '/api/Order', undefined, {}, '{"title":'), 400);
+  check('POST 非法 JSON', await req(base, 'POST', '/api/Order', undefined, { raw: '{"title":' }), 400);
   check('GET 不存在', await req(base, 'GET', '/api/Order/not-exist'), 404);
   check('DELETE 不存在', await req(base, 'DELETE', '/api/Order/not-exist'), 404);
-  // 越权：受限表在普通角色上下文下读写均拒；Order 未配置权限，普通角色可读
-  check('GET Secret 普通角色', await req(base, 'GET', '/api/Secret', undefined, auth), 403);
-  check('POST Secret 普通角色', await req(base, 'POST', '/api/Secret', { _id: 's1', v: 'x' }, auth), 403);
-  check('GET Order 普通角色', await req(base, 'GET', '/api/Order', undefined, auth), 200);
+
+  check('GET Secret 普通角色', await req(base, 'GET', '/api/Secret', undefined, { headers: auth }), 403);
+  check('POST Secret 普通角色', await req(base, 'POST', '/api/Secret', { _id: 's1', v: 'x' }, { headers: auth }), 403);
+  check('GET Order 普通角色', await req(base, 'GET', '/api/Order', undefined, { headers: auth }), 200);
 
   console.log('契约实测：\n' + trail.join('\n'));
   assert.deepEqual(diffs, [], `契约差异：\n${diffs.join('\n')}`);

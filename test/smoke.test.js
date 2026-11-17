@@ -30,6 +30,20 @@ function gen(lang) {
   return { dir, target, r };
 }
 
+/** Order 模板 schema 的 amount 断言（node/python 模板共用）：词表外类型 `number` 会在 GraphQL 侧静默退化为 JSON 标量 ⇒ 模板必须用 float */
+function assertAmountFloat(target) {
+  const order = JSON.parse(fs.readFileSync(path.join(target, 'schema', 'demo', 'Order.json'), 'utf8'));
+  assert.strictEqual(order.fields.amount.type, 'float', 'amount 须为 float（number 会退化为 JSON）');
+}
+
+/** --yes 生成到临时目录（与 gen() 同目录/临时前缀语义；args 逐字接在 target 之后、--yes 之前，命令行向量不变） */
+function genYes(...args) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'create-store-app-'));
+  const target = path.join(dir, 'demo');
+  const r = spawnSync(process.execPath, [CLI, target, ...args, '--yes'], { encoding: 'utf8' });
+  return { dir, target, r };
+}
+
 test('node 模板：生成关键文件 + __APP_NAME__ 替换为 basename', () => {
   const { dir, target, r } = gen('node');
   try {
@@ -48,9 +62,7 @@ test('node 模板：生成关键文件 + __APP_NAME__ 替换为 basename', () =>
     assert.ok(boot.includes('datasource: client.db(dbName)'), 'datasource 必须为 db 实例');
     assert.ok(boot.includes('schemas,'), '必须走 schemas 注册');
     assert.ok(!boot.includes('config: CONFIG'), '不得再走 config 目录装载');
-    // 词表外类型 `number` 会在 GraphQL 侧静默退化为 JSON 标量 ⇒ 模板必须用 float
-    const order = JSON.parse(fs.readFileSync(path.join(target, 'schema', 'demo', 'Order.json'), 'utf8'));
-    assert.strictEqual(order.fields.amount.type, 'float', 'amount 须为 float（number 会退化为 JSON）');
+    assertAmountFloat(target); // 词表外类型断言收编于 assertAmountFloat（node/python 共用）
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -66,8 +78,7 @@ test('python 模板：生成关键文件', () => {
     // 目录布局（impl/seed/cases/schema 多个顶层目录）必须显式声明空包集，否则 setuptools flat-layout 拒绝 editable 安装
     const pt = fs.readFileSync(path.join(target, 'pyproject.toml'), 'utf8');
     assert.ok(/\[tool\.setuptools\]\s*\npackages = \[\]/.test(pt), 'pyproject 缺 [tool.setuptools] packages = []');
-    const order = JSON.parse(fs.readFileSync(path.join(target, 'schema', 'demo', 'Order.json'), 'utf8'));
-    assert.strictEqual(order.fields.amount.type, 'float', 'amount 须为 float（number 会退化为 JSON）');
+    assertAmountFloat(target);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -154,9 +165,7 @@ test('publish-defs 目录语义：落点（L1=db、PG L2=schema、L3 打平）+ 
 });
 
 test('--yes 默认：node + rest（依赖补齐 store-api-node + skins 装配）', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'create-store-app-'));
-  const target = path.join(dir, 'demo');
-  const r = spawnSync(process.execPath, [CLI, target, '--yes'], { encoding: 'utf8' });
+  const { dir, target, r } = genYes(); // 前奏收编于 genYes（命令行向量不变）
   try {
     assert.strictEqual(r.status, 0, r.stderr);
     const pkg = JSON.parse(fs.readFileSync(path.join(target, 'package.json'), 'utf8'));
@@ -169,9 +178,7 @@ test('--yes 默认：node + rest（依赖补齐 store-api-node + skins 装配）
 });
 
 test('--lang node --skins rest,graphql,grpc：三皮包 + 三装配', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'create-store-app-'));
-  const target = path.join(dir, 'demo');
-  const r = spawnSync(process.execPath, [CLI, target, '--lang', 'node', '--skins', 'rest,graphql,grpc', '--yes'], { encoding: 'utf8' });
+  const { dir, target, r } = genYes('--lang', 'node', '--skins', 'rest,graphql,grpc');
   try {
     assert.strictEqual(r.status, 0, r.stderr);
     const pkg = JSON.parse(fs.readFileSync(path.join(target, 'package.json'), 'utf8'));
@@ -188,9 +195,7 @@ test('--lang node --skins rest,graphql,grpc：三皮包 + 三装配', () => {
 });
 
 test('--lang python --skins rest,graphql：gateway extras + import + build 调用', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'create-store-app-'));
-  const target = path.join(dir, 'demo');
-  const r = spawnSync(process.execPath, [CLI, target, '--lang', 'python', '--skins', 'rest,graphql', '--yes'], { encoding: 'utf8' });
+  const { dir, target, r } = genYes('--lang', 'python', '--skins', 'rest,graphql');
   try {
     assert.strictEqual(r.status, 0, r.stderr);
     const pt = fs.readFileSync(path.join(target, 'pyproject.toml'), 'utf8');
