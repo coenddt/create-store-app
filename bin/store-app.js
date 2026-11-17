@@ -7,7 +7,9 @@ const { spawnSync } = require('node:child_process');
 const { LANGS, SKINS } = require('./create.js');            // 单一来源，禁在本文件重录
 const PKG = require(path.join(__dirname, '..', 'package.json'));
 
+/** 协议皮 → 人类可读说明（仅 list 输出用） */
 const SKIN_DESC = { rest: 'RESTful（store-api）', graphql: 'GraphQL（store-graphql）', grpc: 'gRPC（store-grpc）' };
+/** 帮助正文（子命令与选项的唯一文案来源） */
 const HELP = [
   'store-app — 管理 create-store-app 脚手架',
   '',
@@ -19,6 +21,7 @@ const HELP = [
   '  store-app --params-file <file>    整包参数 { cmd, opts }（遵循 cli-args-rules）',
 ].join('\n');
 
+/** 参数错误出口：写 stderr 并返回退出码 2（由调用方 process.exit） */
 function fail(msg) {
   process.stderr.write(`store-app: ERR_ARGS: ${msg}\n`);
   return 2;
@@ -83,6 +86,7 @@ function dispatch(args) {
   return fail(`未知子命令 ${cmd}`);
 }
 
+/** 进程入口：展开 --params-file 后交 dispatch，返回退出码 */
 function main(argv) {
   const params = loadParamsFile(argv.slice());
   if (params.error) return fail(params.error);

@@ -11,15 +11,20 @@
 
 const readline = require('node:readline/promises');
 
+/** 支持的目标语言（与 templates/ 下的语言子目录一一对应） */
 const LANGS = ['node', 'python'];
+/** 支持的协议皮；MCP 本轮不做 */
 const SKINS = ['rest', 'graphql', 'grpc'];                 // 网关三皮；MCP 本轮不做
+/** 交互问答与 --yes 的缺省取值（空回车一律落到这里） */
 const DEFAULTS = { lang: 'node', skins: ['rest'] };
 
+/** 用法说明：ERR_ARGS 时随错误一起打到 stderr */
 const USAGE = [
   '用法: create-store-app <target-dir> [--lang node|python] [--skins rest,graphql,grpc] [--yes] [--force]',
   '  无 <target-dir> 且为 TTY 时进入交互问答；--yes 全取默认（node + rest）。',
 ].join('\n');
 
+/** 参数 / 目录类错误的统一出口：写 stderr 后按契约退出（ERR_ARGS→2，其余→3） */
 function fail(code, msg) {
   process.stderr.write(`create-store-app: ${code}: ${msg}\n`);
   if (code === 'ERR_ARGS') process.stderr.write(USAGE + '\n');
@@ -88,16 +93,19 @@ async function ask(prompt) {
   try { return await rl.question(prompt); } finally { rl.close(); }
 }
 
+/** 交互问答：目标目录（空回车返回 null，交由调用方按 ERR_ARGS 处理） */
 async function askDir() {
   return (await ask('目标目录: ')).trim() || null;
 }
 
+/** 交互问答：语言（空回车取默认 node；非法值即 fail） */
 async function askLang() {
   const v = (await ask('语言 (node/python) [node]: ')).trim() || DEFAULTS.lang;
   if (!LANGS.includes(v)) fail('ERR_ARGS', `不支持的语言 ${v}（可选 ${LANGS.join(' | ')}）`);
   return v;
 }
 
+/** 交互问答：逐项确认协议皮（空回车取该项默认开关；一个不选即 fail） */
 async function askSkins() {
   const picked = [];
   for (const s of SKINS) {

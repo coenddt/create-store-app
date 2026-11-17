@@ -9,9 +9,12 @@
 const fs = require('fs');
 const path = require('path');
 
+/** 协议皮 → npm 包名映射（依赖注入与 overrides 共用同一张表） */
 const NODE_SKIN_PKG = { rest: 'store-api-node', graphql: 'store-graphql-node', grpc: 'store-grpc-node' };
-// 皮肤版本表：与目标发布版本（1.0.0 线）对齐（发布新皮肤时同步此表）。
-// node 侧用 caret（同 major 内升级）；python 侧 gateway 用 `>=` 下限（未锁上限，与 pyproject 写法一致）。
+/**
+ * 皮肤版本表：与目标发布版本（1.0.0 线）对齐（发布新皮肤时同步此表）。
+ * node 侧用 caret（同 major 内升级）；python 侧 gateway 用 `>=` 下限（未锁上限，与 pyproject 写法一致）。
+ */
 const NODE_SKIN_VERSION = { rest: '1.0.0', graphql: '1.0.0', grpc: '1.0.0' };
 const PY_GATEWAY_VERSION = '0.3.0';
 const PLACEHOLDER = '__APP_NAME__';
@@ -103,6 +106,7 @@ function replaceLiteral(text, mark, body) {
   return text.split(mark).join(body);
 }
 
+/** 就地改写单个文件：读 → fn 变换 → 写回（生成物改写的唯一落盘点） */
 function replaceFile(file, fn) {
   fs.writeFileSync(file, fn(fs.readFileSync(file, 'utf8')));
 }

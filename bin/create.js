@@ -84,6 +84,7 @@ function reportDone(lang, target, dir) {
   );
 }
 
+/** CLI 主流程：解析 → 校验 → 问答补全 → 复制模板 → 装配协议皮 → 下一步提示 */
 async function main() {
   const o = resolveOptions(process.argv.slice(2));
   if (o.help) { process.stdout.write(USAGE + '\n'); process.exit(0); }

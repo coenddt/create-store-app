@@ -5,7 +5,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-// 本仓配置：需含各片段的载体 + 取等集合（equality）
+/** 本仓配置：需含各片段的载体 + 取等集合（equality） */
 const REPO = {
   root: process.cwd(),
   carriers: {
@@ -18,18 +18,22 @@ const REPO = {
   ids: ['LOCATION'],
 };
 
+/** 归一化：CRLF→LF、逐行 trim、去空行、行内多空白折叠为单空格 —— 抵消各载体排版差异 */
 function norm(t) {
   return t.replace(/\r\n?/g, '\n').split('\n')
     .map((l) => l.trim()).filter((l) => l.length)
     .map((l) => l.replace(/[ \t]+/g, ' ')).join('\n');
 }
+/** 取某个 SPEC 片段的归一化正文；片段标记缺失返回 null（由调用方记错） */
 function extract(text, id) {
   const re = new RegExp(`<!-- SPEC:${id}:BEGIN -->([\\s\\S]*?)<!-- SPEC:${id}:END -->`);
   const m = text.match(re);
   return m ? norm(m[1]) : null;
 }
 
+/** 校验失败项收集器（非空即 exit 1） */
 const errors = [];
+/** id → { 载体名: 归一化正文 }，供后续 equality 逐对比对 */
 const seen = {}; // id -> { carrier: normalized }
 for (const name of Object.keys(REPO.carriers)) {
   const { file, ids } = REPO.carriers[name];
