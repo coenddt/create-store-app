@@ -5,6 +5,10 @@
   "bin": {
     "create-store-app": "bin/create.js"
   },
+  "exports": {
+    "./package.json": "./package.json",
+    "./*": "./*"
+  },
   "files": [
     "bin",
     "templates",
