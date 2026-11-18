@@ -2,3 +2,7 @@ node_modules/
 tmp/
 *.tgz
 .DS_Store
+
+# 本地工具 / 覆盖率产物（不进仓）
+.coverage
+.video_agent/

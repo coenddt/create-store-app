@@ -72,7 +72,8 @@ def main(argv=None):
             method="POST",
         )
         try:
-            with urllib.request.urlopen(req) as r:
+            # 30s 有界超时：CI 里请求挂起必须有界失败，不得永久阻塞流水线
+            with urllib.request.urlopen(req, timeout=30) as r:
                 if r.status < 300:
                     print(f"[publish] {defn.get('name')} {place} ok")
                     continue
